@@ -19,3 +19,6 @@
 .terraform/
 *.tfstate
 *.tfstate.*
+
+# Local infrastructure verification screenshots
+screenshots/
