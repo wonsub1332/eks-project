@@ -1,0 +1,221 @@
+# ============================================================
+# PetClinic EKS 3-Tier Cluster Configuration
+#
+# 목적:
+# - 기존에 생성한 VPC와 Subnet을 사용해 EKS 클러스터 생성
+# - EKS API는 VPC 내부에서만 접근 가능하도록 Private Endpoint 사용
+# - Worker Node는 Private Subnet에만 배치
+# - nginx / PetClinic / MySQL을 Kubernetes에서 운영
+#
+# 실행 위치:
+# - 추후 Private Subnet에 생성할 EKS Admin EC2
+#
+# 실제 생성 명령:
+# eksctl create cluster -f cluster/cluster.yaml
+# ============================================================
+
+apiVersion: eksctl.io/v1alpha5
+kind: ClusterConfig
+
+# ------------------------------------------------------------
+# 1. EKS 클러스터 기본 정보
+# ------------------------------------------------------------
+metadata:
+  # EKS 클러스터 이름
+  name: petclinic-cluster
+
+  # 서울 리전
+  region: ap-northeast-2
+
+  # Kubernetes 버전은 생성 시점의 EKS 기본 지원 버전을 사용한다.
+  # 특정 버전을 고정할 경우 아래와 같이 작성한다.
+  # version: "1.35"
+
+
+# ------------------------------------------------------------
+# 2. 기존 VPC 및 Subnet 연결
+# ------------------------------------------------------------
+vpc:
+  # AWS 콘솔에서 직접 생성한 PetClinic 전용 VPC
+  id: vpc-04d084c63ee029497
+
+  # EKS Kubernetes API Endpoint 접근 설정
+  #
+  # publicAccess: false
+  # - 인터넷을 통한 EKS API 접근 차단
+  # - 로컬 Mac에서 Kubernetes API로 직접 접근하지 않음
+  #
+  # privateAccess: true
+  # - VPC 내부의 EKS Admin EC2에서 kubectl/eksctl 사용
+  clusterEndpoints:
+    publicAccess: false
+    privateAccess: true
+
+  # 기존 VPC에 생성한 Public/Private Subnet 지정
+  #
+  # Public Subnet:
+  # - Bastion EC2
+  # - NAT Gateway
+  # - Internet-facing ALB
+  #
+  # Private Subnet:
+  # - EKS Admin EC2
+  # - EKS Managed Worker Node
+  # - Kubernetes Pod
+  subnets:
+
+    # Public Subnet은 Worker Node 배치에는 사용하지 않는다.
+    # AWS Load Balancer Controller가 외부용 ALB를 배치할 때 사용한다.
+    public:
+      public-a:
+        id: subnet-09214eec07bd1a719
+        az: ap-northeast-2a
+
+      public-c:
+        id: subnet-001284d8db59c6b6a
+        az: ap-northeast-2c
+
+    # Worker Node는 아래 Private Subnet 두 곳에만 배치한다.
+    private:
+      private-a:
+        id: subnet-037ae24f843943e58
+        az: ap-northeast-2a
+
+      private-c:
+        id: subnet-0adc729a64d6833ad
+        az: ap-northeast-2c
+
+
+# ------------------------------------------------------------
+# 3. IAM 및 OIDC 설정
+# ------------------------------------------------------------
+iam:
+  # Kubernetes ServiceAccount가 AWS IAM 권한을 사용할 수 있도록
+  # IAM OIDC Provider를 생성한다.
+  #
+  # 향후 사용 대상:
+  # - AWS Load Balancer Controller
+  # - EBS CSI Driver
+  # - 기타 AWS 연동 Controller
+  withOIDC: true
+
+
+# ------------------------------------------------------------
+# 4. EKS 관리형 Add-on
+# ------------------------------------------------------------
+addons:
+
+  # Amazon VPC CNI
+  #
+  # Kubernetes Pod에 VPC IP를 할당한다.
+  # NetworkPolicy 기능도 함께 활성화한다.
+  - name: vpc-cni
+    configurationValues: |-
+      {
+        "enableNetworkPolicy": "true"
+      }
+
+  # Kubernetes 내부 DNS
+  #
+  # Service 이름과 Pod DNS 이름을 해석한다.
+  # 예:
+  # mysql-0.mysql.petclinic.svc.cluster.local
+  - name: coredns
+
+  # Kubernetes Service 트래픽 전달 규칙을 관리한다.
+  - name: kube-proxy
+
+  # MySQL StatefulSet의 PVC를 EBS 볼륨으로 생성하기 위한 Driver
+  - name: aws-ebs-csi-driver
+
+    # EBS CSI Controller용 IAM 권한을 자동 구성한다.
+    wellKnownPolicies:
+      ebsCSIController: true
+
+
+# ------------------------------------------------------------
+# 5. EKS Managed Node Group
+# ------------------------------------------------------------
+managedNodeGroups:
+  - name: petclinic-nodegroup
+
+    # Worker Node EC2 인스턴스 유형
+    #
+    # 학습 프로젝트 기준:
+    # - nginx Pod ×2
+    # - PetClinic Pod ×2, HPA 최대 6
+    # - MySQL Pod ×1
+    # - 시스템 및 Controller Pod
+    instanceType: t3.large
+
+    # EKS 최적화 Amazon Linux 2023 AMI 사용
+    amiFamily: AmazonLinux2023
+
+    # Worker Node 수
+    #
+    # HPA는 Pod 수만 조절하며 Worker Node 수를 변경하지 않는다.
+    # 이번 프로젝트에서는 Node 3대를 고정해서 사용한다.
+    desiredCapacity: 3
+    minSize: 3
+    maxSize: 3
+
+    # Worker Node에 Public IP를 할당하지 않는다.
+    privateNetworking: true
+
+    # Worker Node를 Private Subnet에만 배치한다.
+    #
+    # public-a / public-c는 의도적으로 제외한다.
+    subnets:
+      - private-a
+      - private-c
+
+    # Worker Node Root Volume 설정
+    volumeType: gp3
+    volumeSize: 30
+    volumeEncrypted: true
+
+    # Kubernetes Node Label
+    #
+    # 추후 kubectl get nodes --show-labels로 확인할 수 있다.
+    labels:
+      role: worker
+      workload: petclinic
+
+    # AWS EC2 및 Auto Scaling 관련 리소스에 적용할 태그
+    tags:
+      Name: petclinic-worker-node
+      Project: petclinic-eks-3tier
+      Environment: lab
+
+    # Node Group 업데이트 시 동시에 제거 가능한 Node 수
+    #
+    # 한 번에 한 대씩 교체해 전체 서비스 중단 위험을 줄인다.
+    updateConfig:
+      maxUnavailable: 1
+
+
+# ------------------------------------------------------------
+# 6. EKS Control Plane 로그
+# ------------------------------------------------------------
+cloudWatch:
+  clusterLogging:
+
+    # EKS Control Plane의 주요 로그를 CloudWatch Logs로 전송한다.
+    #
+    # 주의:
+    # CloudWatch Logs 저장 및 수집 비용이 발생할 수 있다.
+    enableTypes:
+      # Kubernetes API 요청 로그
+      - api
+
+      # 리소스 변경 및 접근 감사 로그
+      - audit
+
+      # IAM 및 Kubernetes 인증 로그
+      - authenticator
+
+      # Kubernetes Controller Manager 로그
+      - controllerManager
+
+      # Pod 스케줄링 관련 로그
+      - scheduler
