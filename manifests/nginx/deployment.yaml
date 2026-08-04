@@ -2,124 +2,88 @@
 # Nginx Deployment
 #
 # 목적:
-# - Nginx Reverse Proxy를 Kubernetes Deployment로 실행
-# - 외부 또는 내부 요청을 받아 PetClinic Service로 전달
-# - 기존 nginx-proxy:v1.0 이미지의 upstream 설정과 호환
-#
-# 요청 흐름:
-#
-# Client
-#   ↓
-# Nginx Pod
-#   ↓ proxy_pass
-# was-service:8080
-#   ↓
-# PetClinic Pod ×2
-#   ↓
-# mysql-service:3306
-#   ↓
-# MySQL StatefulSet
-#
-# 확인 명령:
-# kubectl get deployment nginx -n petclinic
-# kubectl get pods -n petclinic -l app.kubernetes.io/name=nginx
-# kubectl rollout status deployment/nginx -n petclinic
-# kubectl logs -n petclinic -l app.kubernetes.io/name=nginx
+# - Nginx Pod 2개 실행
+# - ConfigMap의 default.conf를
+#   /etc/nginx/conf.d/default.conf에 마운트
+# - 이미지 재빌드 없이 Nginx 설정 변경
 # ============================================================
 
 apiVersion: apps/v1
 kind: Deployment
 
 metadata:
-  # Nginx Deployment 이름
   name: nginx
-
-  # PetClinic 전용 Namespace
   namespace: petclinic
 
   labels:
     app.kubernetes.io/name: nginx
     app.kubernetes.io/part-of: petclinic-eks-3tier
-    app.kubernetes.io/component: frontend
+    app.kubernetes.io/component: web
 
 spec:
-  # 고가용성을 위해 Nginx Pod 2개 실행
   replicas: 2
 
-  # Deployment가 관리할 Pod 선택 조건
   selector:
     matchLabels:
       app.kubernetes.io/name: nginx
 
-  # 무중단에 가까운 방식으로 Pod를 교체
-  strategy:
-    type: RollingUpdate
-
-    rollingUpdate:
-      # 업데이트 중 동시에 사용할 수 없는 Pod 수
-      maxUnavailable: 1
-
-      # 기존 Replica 수보다 추가로 생성할 수 있는 Pod 수
-      maxSurge: 1
-
-  # Pod 생성 템플릿
   template:
     metadata:
       labels:
-        # Deployment selector 및 Service selector와 같아야 한다.
         app.kubernetes.io/name: nginx
         app.kubernetes.io/part-of: petclinic-eks-3tier
-        app.kubernetes.io/component: frontend
+        app.kubernetes.io/component: web
 
     spec:
       containers:
         - name: nginx
 
-          # Day 2에서 생성하고 ECR에 Push한 Nginx Reverse Proxy 이미지
-          #
-          # 이미지 내부 nginx.conf는
-          # was-service:8080을 upstream으로 사용한다.
           image: 800677790191.dkr.ecr.ap-northeast-2.amazonaws.com/nginx-proxy:v1.0
 
-          # 노드에 이미지가 없을 때만 ECR에서 Pull
           imagePullPolicy: IfNotPresent
 
           ports:
             - name: http
-
-              # Nginx 컨테이너가 수신하는 포트
               containerPort: 80
-
               protocol: TCP
 
-          # Nginx가 HTTP 요청을 받을 준비가 됐는지 확인
           readinessProbe:
             httpGet:
-              path: /
-              port: 80
-
+              path: /nginx-health
+              port: http
             initialDelaySeconds: 5
-            periodSeconds: 10
-            timeoutSeconds: 3
-            failureThreshold: 6
-
-          # 실행 중인 Nginx가 정상인지 확인
-          livenessProbe:
-            httpGet:
-              path: /
-              port: 80
-
-            initialDelaySeconds: 15
-            periodSeconds: 20
+            periodSeconds: 5
             timeoutSeconds: 3
             failureThreshold: 3
 
-          # 실습 환경용 리소스 설정
+          livenessProbe:
+            httpGet:
+              path: /nginx-health
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+
           resources:
             requests:
               cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 300m
               memory: 128Mi
 
-            limits:
-              cpu: 500m
-              memory: 256Mi
+          # ConfigMap의 default.conf를
+          # Nginx가 실제로 읽는 경로에 파일 단위로 마운트
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+              readOnly: true
+
+      # petclinic-nginx-config ConfigMap을
+      # nginx-config라는 Volume으로 선언
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: petclinic-nginx-config
