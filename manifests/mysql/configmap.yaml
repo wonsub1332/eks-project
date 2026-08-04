@@ -1,0 +1,32 @@
+# ============================================================
+# MySQL ConfigMap
+#
+# 목적:
+# - MySQL 컨테이너와 PetClinic 애플리케이션이 함께 사용할
+#   비민감 설정 값을 관리
+#
+# Secret과의 차이:
+# - Secret: 비밀번호, 자격 증명
+# - ConfigMap: DB 이름, 접속 주소, 활성 프로파일
+#
+# 이번 프로젝트에서는 Spring PetClinic 기본 MySQL 설정과
+# Kubernetes Service 이름을 기준으로 값을 정의한다.
+#
+# 확인 명령:
+# kubectl get configmap mysql-config -n petclinic
+# kubectl describe configmap mysql-config -n petclinic
+# ============================================================
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  # MySQL과 PetClinic에서 참조할 ConfigMap 이름
+  name: mysql-config
+
+  # PetClinic 전용 Namespace에 생성
+  namespace: petclinic
+
+data:
+  # MySQL 컨테이너가 최초 기동 시 생성할 데이터베이스 이름
+  MYSQL_DATABASE: petclinic

@@ -1,0 +1,30 @@
+# ============================================================
+# PetClinic Namespace
+#
+# 목적:
+# - PetClinic 프로젝트의 Kubernetes 리소스를 별도 공간으로 분리
+# - default Namespace와 섞이지 않도록 관리
+# - 추후 리소스 조회, 삭제, 권한 관리 시 범위를 명확히 구분
+#
+# 확인 명령:
+# kubectl get namespace petclinic
+# kubectl get all -n petclinic
+# ============================================================
+
+apiVersion: v1
+kind: Namespace
+
+metadata:
+  # 이 프로젝트에서 사용할 Namespace 이름
+  name: petclinic
+
+  labels:
+    # Kubernetes 권장 공통 Label
+    # 리소스가 어떤 애플리케이션에 속하는지 나타낸다.
+    app.kubernetes.io/name: petclinic
+
+    # 여러 리소스가 하나의 프로젝트에 속함을 나타낸다.
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+
+    # 현재 환경이 실습용임을 나타낸다.
+    environment: lab
