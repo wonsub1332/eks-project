@@ -56,8 +56,10 @@ metadata:
     # ALB가 배치될 Public Subnet을 명시
     alb.ingress.kubernetes.io/subnets: subnet-09214eec07bd1a719,subnet-001284d8db59c6b6a
 
-    # ALB는 현재 HTTP 80 포트만 사용
-    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+    # ALB는 HTTP 80과 HTTPS 443 Listener를 사용
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80},{"HTTPS":443}]'
+    alb.ingress.kubernetes.io/certificate-arn: arn:aws:acm:ap-northeast-2:800677790191:certificate/f7c562ef-ccd5-47f1-8b63-e37823d8d71d
+    alb.ingress.kubernetes.io/ssl-redirect: "443"
 
     # Target Group Health Check 설정
     alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
@@ -76,8 +78,8 @@ spec:
   ingressClassName: alb
 
   rules:
-    # Host 조건 없이 ALB DNS로 들어오는 모든 요청 처리
-    - http:
+    - host: www.godgpt.cloud
+      http:
         paths:
           - path: /
             pathType: Prefix

@@ -1,0 +1,163 @@
+# ============================================================
+# Nginx ConfigMap
+#
+# 목적:
+# - Nginx Reverse Proxy 설정을 Docker 이미지와 분리
+# - 설정 변경 시 이미지 재빌드 없이 ConfigMap만 수정
+# - ALB에서 전달한 HTTPS 정보를 PetClinic까지 유지
+#
+# 기존 문제:
+# - 기존 nginx-proxy 이미지의 /etc/nginx/nginx.conf는
+#   /etc/nginx/conf.d/*.conf를 include하지 않았다.
+# - 따라서 default.conf를 마운트해도 Nginx가 읽지 않았다.
+# - 그 결과 /nginx-health 요청이 404를 반환했고
+#   새 Nginx Pod가 Readiness/Liveness Probe에 실패했다.
+#
+# 해결:
+# - default.conf 일부가 아니라 nginx.conf 전체를 ConfigMap으로 관리
+# - Deployment에서 /etc/nginx/nginx.conf 경로에 직접 마운트
+#
+# 요청 흐름:
+#
+# Client
+#   ↓ HTTPS
+# ALB
+#   ↓ TLS 종료
+#   ↓ HTTP + X-Forwarded-* 헤더
+# Nginx
+#   ↓
+# was-service:8080
+#   ↓
+# PetClinic Pod
+#
+# 적용 후:
+# kubectl apply -f manifests/nginx/configmap.yaml
+# kubectl apply -f manifests/nginx/deployment.yaml
+# kubectl rollout status deployment/nginx -n petclinic
+#
+# ConfigMap 내용만 변경한 경우:
+# kubectl rollout restart deployment/nginx -n petclinic
+# ============================================================
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  # Deployment에서 참조할 ConfigMap 이름
+  name: petclinic-nginx-config
+
+  # PetClinic 전용 Namespace
+  namespace: petclinic
+
+  labels:
+    # Nginx 관련 리소스 식별용
+    app.kubernetes.io/name: nginx
+
+    # 전체 PetClinic 3-Tier 프로젝트 소속
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+
+    # Web Tier 구성 요소
+    app.kubernetes.io/component: web
+
+data:
+  # Nginx가 직접 읽는 메인 설정 파일
+  #
+  # Deployment에서 다음 경로에 마운트한다.
+  # /etc/nginx/nginx.conf
+  nginx.conf: |
+    # Nginx 이벤트 처리 설정
+    events {
+        # Worker Process 하나가 동시에 처리할 수 있는 연결 수
+        worker_connections 1024;
+    }
+
+    # HTTP 서버와 Reverse Proxy 설정
+    http {
+        # PetClinic Application Tier를 upstream으로 등록
+        upstream petclinic_backend {
+            # 같은 Namespace이므로 Service 이름만 사용 가능
+            #
+            # was-service:
+            # - PetClinic Deployment 앞단의 ClusterIP Service
+            #
+            # 8080:
+            # - PetClinic 컨테이너가 사용하는 포트
+            server was-service:8080;
+
+            # upstream 연결을 재사용하여 연결 비용 감소
+            keepalive 32;
+        }
+
+        # 외부 요청을 처리할 Nginx Server Block
+        server {
+            # Nginx 컨테이너가 HTTP 80 포트에서 요청 수신
+            listen 80;
+
+            # 특정 Host 이름에 제한하지 않고 모든 Host 허용
+            server_name _;
+
+            # 표준 출력 및 문제 분석을 위한 로그 경로
+            access_log /var/log/nginx/access.log;
+            error_log /var/log/nginx/error.log warn;
+
+            # Nginx 자체 상태 확인용 Health Check 경로
+            #
+            # PetClinic 상태와 관계없이 Nginx 자체가 정상인지 확인
+            # Kubernetes Readiness/Liveness Probe에서 사용
+            location = /nginx-health {
+                # Health Check 요청은 Access Log에서 제외
+                access_log off;
+
+                # 응답 형식을 일반 텍스트로 지정
+                default_type text/plain;
+
+                # 정상 상태일 경우 HTTP 200과 "ok" 반환
+                return 200 "ok\n";
+            }
+
+            # 일반 사용자 요청 처리
+            location / {
+                # 모든 요청을 PetClinic upstream으로 전달
+                proxy_pass http://petclinic_backend;
+
+                # Keepalive와 안정적인 Proxy 동작을 위해 HTTP/1.1 사용
+                proxy_http_version 1.1;
+
+                # upstream keepalive 사용을 위해 Connection 헤더 제거
+                proxy_set_header Connection "";
+
+                # 원본 Host 정보 전달
+                proxy_set_header Host $host;
+
+                # Nginx가 확인한 클라이언트 IP 전달
+                proxy_set_header X-Real-IP $remote_addr;
+
+                # 기존 Proxy 경로를 포함한 전체 클라이언트 IP 체인 전달
+                proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+
+                # ALB가 전달한 원래 요청 프로토콜을 그대로 전달
+                #
+                # 주의:
+                # $scheme을 사용하면 ALB → Nginx 구간이 HTTP이므로
+                # Spring Boot가 원래 요청을 HTTP로 오인할 수 있다.
+                proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+
+                # ALB가 전달한 원래 요청 포트 전달
+                #
+                # HTTPS 요청이면 일반적으로 443
+                proxy_set_header X-Forwarded-Port $http_x_forwarded_port;
+
+                # ALB가 전달한 원래 Host 정보 전달
+                proxy_set_header X-Forwarded-Host $http_x_forwarded_host;
+
+                # PetClinic upstream 연결 시도 제한 시간
+                proxy_connect_timeout 5s;
+
+                # PetClinic으로 요청 데이터를 전송하는 최대 대기 시간
+                proxy_send_timeout 60s;
+
+                # PetClinic 응답을 기다리는 최대 시간
+                proxy_read_timeout 60s;
+            }
+        }
+    }
