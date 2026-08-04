@@ -1,0 +1,229 @@
+#!/bin/bash
+set -Eeuo pipefail
+
+# =============================================================================
+# Bastion Host Auto Setup Script
+# Target OS: Amazon Linux 2023
+# Installs: AWS CLI, kubectl, eksctl, and Docker
+# =============================================================================
+
+export LANG=C
+export LC_ALL=C
+
+LOG_FILE="/var/log/bastion-user-data.log"
+RESULT_FILE="/home/ec2-user/bastion-install-result.txt"
+SUCCESS_FILE="/var/lib/bastion-user-data-success"
+
+exec > >(tee -a "${LOG_FILE}" | logger -t bastion-user-data -s 2>/dev/console) 2>&1
+
+trap 'EXIT_CODE=$?; echo "[ERROR] line=${LINENO}, command=${BASH_COMMAND}, exit=${EXIT_CODE}"; exit ${EXIT_CODE}' ERR
+
+echo "=================================================="
+echo "Bastion Host auto setup started"
+echo "Start time: $(date)"
+echo "=================================================="
+
+retry() {
+  local max_attempts=5
+  local delay=5
+  local attempt=1
+
+  until "$@"; do
+    if [ "${attempt}" -ge "${max_attempts}" ]; then
+      echo "[ERROR] Command failed after ${max_attempts} attempts: $*"
+      return 1
+    fi
+
+    echo "[WARN] Retrying in ${delay} seconds (${attempt}/${max_attempts}): $*"
+    sleep "${delay}"
+    attempt=$((attempt + 1))
+    delay=$((delay + 5))
+  done
+}
+
+# -----------------------------------------------------------------------------
+# 1. Install utility packages
+#
+# Amazon Linux 2023 includes curl-minimal by default.
+# Do not install the full curl package because it conflicts with curl-minimal.
+# -----------------------------------------------------------------------------
+echo "[INFO] Installing utility packages"
+
+retry dnf install -y \
+  unzip \
+  tar \
+  gzip \
+  jq \
+  git \
+  bash-completion
+
+# -----------------------------------------------------------------------------
+# 2. Install Docker and configure ec2-user permissions
+#
+# The assignment requires the && operator.
+# Each command runs only when the previous command succeeds.
+# -----------------------------------------------------------------------------
+echo "[INFO] Installing and configuring Docker"
+
+dnf install -y docker && \
+systemctl enable --now docker && \
+usermod -aG docker ec2-user && \
+sudo -u ec2-user -g docker docker ps && \
+sudo -u ec2-user -g docker docker images
+
+# -----------------------------------------------------------------------------
+# 3. Detect CPU architecture
+# -----------------------------------------------------------------------------
+MACHINE_ARCH="$(uname -m)"
+
+case "${MACHINE_ARCH}" in
+  x86_64)
+    KUBECTL_ARCH="amd64"
+    EKSCTL_ARCH="amd64"
+    AWS_ARCH="x86_64"
+    ;;
+  aarch64|arm64)
+    KUBECTL_ARCH="arm64"
+    EKSCTL_ARCH="arm64"
+    AWS_ARCH="aarch64"
+    ;;
+  *)
+    echo "[ERROR] Unsupported CPU architecture: ${MACHINE_ARCH}"
+    exit 1
+    ;;
+esac
+
+echo "[INFO] CPU architecture: ${MACHINE_ARCH}"
+
+# -----------------------------------------------------------------------------
+# 4. Install AWS CLI v2 only when it is not already installed
+# -----------------------------------------------------------------------------
+if command -v aws >/dev/null 2>&1; then
+  echo "[INFO] AWS CLI is already installed"
+else
+  echo "[INFO] Installing AWS CLI v2"
+
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+
+  retry curl -fL \
+    "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" \
+    -o /tmp/awscliv2.zip
+
+  unzip -q /tmp/awscliv2.zip -d /tmp && \
+  /tmp/aws/install
+
+  rm -rf /tmp/aws /tmp/awscliv2.zip
+fi
+
+# -----------------------------------------------------------------------------
+# 5. Install kubectl and verify its SHA-256 checksum
+# -----------------------------------------------------------------------------
+echo "[INFO] Installing kubectl"
+
+KUBECTL_VERSION="$(retry curl -fsSL https://dl.k8s.io/release/stable.txt)"
+KUBECTL_BASE_URL="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${KUBECTL_ARCH}"
+
+rm -f /tmp/kubectl /tmp/kubectl.sha256
+
+retry curl -fL "${KUBECTL_BASE_URL}/kubectl" -o /tmp/kubectl
+retry curl -fL "${KUBECTL_BASE_URL}/kubectl.sha256" -o /tmp/kubectl.sha256
+
+(
+  cd /tmp
+  echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+)
+
+install -o root -g root -m 0755 /tmp/kubectl /usr/local/bin/kubectl
+rm -f /tmp/kubectl /tmp/kubectl.sha256
+
+# -----------------------------------------------------------------------------
+# 6. Install eksctl and verify its SHA-256 checksum
+# -----------------------------------------------------------------------------
+echo "[INFO] Installing eksctl"
+
+EKSCTL_PLATFORM="$(uname -s)_${EKSCTL_ARCH}"
+EKSCTL_ARCHIVE="eksctl_${EKSCTL_PLATFORM}.tar.gz"
+EKSCTL_BASE_URL="https://github.com/eksctl-io/eksctl/releases/latest/download"
+
+rm -f "/tmp/${EKSCTL_ARCHIVE}" /tmp/eksctl /tmp/eksctl_checksums.txt
+
+retry curl -fL \
+  "${EKSCTL_BASE_URL}/${EKSCTL_ARCHIVE}" \
+  -o "/tmp/${EKSCTL_ARCHIVE}"
+
+retry curl -fL \
+  "${EKSCTL_BASE_URL}/eksctl_checksums.txt" \
+  -o /tmp/eksctl_checksums.txt
+
+(
+  cd /tmp
+  grep " ${EKSCTL_ARCHIVE}$" eksctl_checksums.txt | sha256sum --check
+)
+
+tar -xzf "/tmp/${EKSCTL_ARCHIVE}" -C /tmp && \
+install -o root -g root -m 0755 /tmp/eksctl /usr/local/bin/eksctl
+
+rm -f "/tmp/${EKSCTL_ARCHIVE}" /tmp/eksctl /tmp/eksctl_checksums.txt
+
+# -----------------------------------------------------------------------------
+# 7. Configure Bash completion and a kubectl alias
+# -----------------------------------------------------------------------------
+echo "[INFO] Configuring Bash completion"
+
+mkdir -p /etc/bash_completion.d
+
+kubectl completion bash > /etc/bash_completion.d/kubectl
+eksctl completion bash > /etc/bash_completion.d/eksctl
+
+cat >> /home/ec2-user/.bashrc <<'EOF'
+
+# Kubernetes alias
+alias k='kubectl'
+EOF
+
+chown ec2-user:ec2-user /home/ec2-user/.bashrc
+
+# -----------------------------------------------------------------------------
+# 8. Create the installation result file
+# -----------------------------------------------------------------------------
+{
+  echo "=================================================="
+  echo "Bastion Host installation result"
+  echo "Completed at: $(date)"
+  echo "=================================================="
+  echo
+  echo "[AWS CLI]"
+  aws --version
+  echo
+  echo "[kubectl]"
+  kubectl version --client
+  echo
+  echo "[eksctl]"
+  eksctl version
+  echo
+  echo "[Docker]"
+  docker --version
+  echo "Docker service: $(systemctl is-active docker)"
+  echo
+  echo "[ec2-user groups]"
+  id ec2-user
+  echo
+  echo "[Docker verification]"
+  sudo -u ec2-user -g docker docker ps
+  sudo -u ec2-user -g docker docker images
+  echo
+  echo "[Next steps]"
+  echo "1. Exit SSH and reconnect to apply Docker group membership."
+  echo "2. Run: aws configure"
+  echo "3. Run: aws sts get-caller-identity"
+} | tee "${RESULT_FILE}"
+
+chown ec2-user:ec2-user "${RESULT_FILE}"
+touch "${SUCCESS_FILE}"
+
+echo "=================================================="
+echo "Bastion Host auto setup completed successfully"
+echo "Result file: ${RESULT_FILE}"
+echo "Log file: ${LOG_FILE}"
+echo "Success file: ${SUCCESS_FILE}"
+echo "=================================================="
