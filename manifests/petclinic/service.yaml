@@ -1,0 +1,51 @@
+# ============================================================
+# PetClinic Service
+#
+# 목적:
+# - PetClinic Deployment의 Pod들을 하나의 내부 주소로 묶는다.
+# - Nginx가 개별 Pod IP가 아니라 Service 이름으로 접근하도록 한다.
+# - Pod가 재생성되어 IP가 바뀌어도 안정적인 DNS 이름을 유지한다.
+#
+# 내부 DNS:
+# petclinic-service.petclinic.svc.cluster.local
+#
+# 같은 Namespace에서는 아래 짧은 이름으로 접근 가능:
+# petclinic-service
+#
+# 확인 명령:
+# kubectl get service petclinic-service -n petclinic
+# kubectl describe service petclinic-service -n petclinic
+# kubectl get endpoints petclinic-service -n petclinic
+# ============================================================
+
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: was-service
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: backend
+
+spec:
+  # 클러스터 내부에서만 접근 가능한 기본 Service 유형
+  type: ClusterIP
+
+  # 아래 Label을 가진 PetClinic Pod에 트래픽을 전달한다.
+  selector:
+    app.kubernetes.io/name: petclinic
+
+  ports:
+    - name: http
+
+      # Service가 제공하는 포트
+      port: 8080
+
+      # PetClinic 컨테이너가 실제로 수신하는 포트
+      targetPort: 8080
+
+      protocol: TCP
+

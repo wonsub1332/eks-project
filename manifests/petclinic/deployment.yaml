@@ -1,0 +1,152 @@
+# ============================================================
+# PetClinic Deployment
+#
+# 목적:
+# - Spring PetClinic 애플리케이션을 Kubernetes Deployment로 실행
+# - ConfigMap과 Secret에서 환경변수를 주입
+# - MySQL Service(mysql-service)에 연결
+# - Rolling Update를 지원하는 Stateless 애플리케이션
+#
+# 연결 구조
+#
+# ECR Image
+#        │
+#        ▼
+# Deployment
+#        │
+#        ▼
+# ReplicaSet
+#        │
+#        ▼
+#   PetClinic Pod
+#        │
+#        ├── ConfigMap
+#        │      ├── SPRING_PROFILES_ACTIVE
+#        │      └── MYSQL_URL
+#        │
+#        ├── Secret
+#        │      ├── MYSQL_USER
+#        │      └── MYSQL_PASS
+#        │
+#        ▼
+# mysql-service
+#        │
+#        ▼
+# MySQL StatefulSet
+#
+# 확인 명령
+# kubectl get deployment -n petclinic
+# kubectl get pods -n petclinic
+# kubectl rollout status deployment/petclinic -n petclinic
+# ============================================================
+
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: petclinic
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: backend
+
+spec:
+  # 기본 Replica 수
+  replicas: 2
+
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic
+
+  strategy:
+    type: RollingUpdate
+
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 1
+
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: petclinic
+        app.kubernetes.io/part-of: petclinic-eks-3tier
+        app.kubernetes.io/component: backend
+
+    spec:
+      containers:
+
+        - name: petclinic
+
+          # Day2에서 생성한 Multi-stage 이미지
+          image: 800677790191.dkr.ecr.ap-northeast-2.amazonaws.com/petclinic:v2.0
+
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - containerPort: 8080
+              name: http
+
+          env:
+
+            # -----------------------------
+            # ConfigMap
+            # -----------------------------
+
+            - name: SPRING_PROFILES_ACTIVE
+              valueFrom:
+                configMapKeyRef:
+                  name: petclinic-config
+                  key: SPRING_PROFILES_ACTIVE
+
+            - name: MYSQL_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: petclinic-config
+                  key: MYSQL_URL
+
+            # -----------------------------
+            # Secret
+            # -----------------------------
+
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_USER
+
+            - name: MYSQL_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_PASS
+
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+
+            initialDelaySeconds: 60
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+
+            limits:
+              cpu: "1"
+              memory: 1Gi

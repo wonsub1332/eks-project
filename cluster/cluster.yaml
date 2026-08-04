@@ -8,9 +8,9 @@
 # - nginx / PetClinic / MySQL을 Kubernetes에서 운영
 #
 # 실행 위치:
-# - 추후 Private Subnet에 생성할 EKS Admin EC2
+# - Private Subnet의 EKS Admin EC2
 #
-# 실제 생성 명령:
+# 생성 명령:
 # eksctl create cluster -f cluster/cluster.yaml
 # ============================================================
 
@@ -27,31 +27,30 @@ metadata:
   # 서울 리전
   region: ap-northeast-2
 
-  # Kubernetes 버전은 생성 시점의 EKS 기본 지원 버전을 사용한다.
-  # 특정 버전을 고정할 경우 아래와 같이 작성한다.
+  # 특정 Kubernetes 버전을 고정하려면 아래 주석을 해제한다.
+  # 지정하지 않으면 생성 시점의 EKS 기본 지원 버전을 사용한다.
   # version: "1.35"
-
 
 # ------------------------------------------------------------
 # 2. 기존 VPC 및 Subnet 연결
 # ------------------------------------------------------------
 vpc:
-  # AWS 콘솔에서 직접 생성한 PetClinic 전용 VPC
+  # 기존에 생성한 PetClinic 전용 VPC
   id: vpc-04d084c63ee029497
 
   # EKS Kubernetes API Endpoint 접근 설정
   #
   # publicAccess: false
   # - 인터넷을 통한 EKS API 접근 차단
-  # - 로컬 Mac에서 Kubernetes API로 직접 접근하지 않음
+  # - 로컬 Mac에서 Kubernetes API에 직접 접근하지 않음
   #
   # privateAccess: true
-  # - VPC 내부의 EKS Admin EC2에서 kubectl/eksctl 사용
+  # - VPC 내부의 EKS Admin EC2에서 kubectl 및 eksctl 사용
   clusterEndpoints:
     publicAccess: false
     privateAccess: true
 
-  # 기존 VPC에 생성한 Public/Private Subnet 지정
+  # 기존 VPC에 생성한 Public / Private Subnet 지정
   #
   # Public Subnet:
   # - Bastion EC2
@@ -65,7 +64,7 @@ vpc:
   subnets:
 
     # Public Subnet은 Worker Node 배치에는 사용하지 않는다.
-    # AWS Load Balancer Controller가 외부용 ALB를 배치할 때 사용한다.
+    # AWS Load Balancer Controller가 외부용 ALB를 생성할 때 사용한다.
     public:
       public-a:
         id: subnet-09214eec07bd1a719
@@ -85,23 +84,35 @@ vpc:
         id: subnet-0adc729a64d6833ad
         az: ap-northeast-2c
 
-
 # ------------------------------------------------------------
 # 3. IAM 및 OIDC 설정
 # ------------------------------------------------------------
 iam:
-  # Kubernetes ServiceAccount가 AWS IAM 권한을 사용할 수 있도록
-  # IAM OIDC Provider를 생성한다.
+  # IRSA를 사용할 수 있도록 IAM OIDC Provider를 생성한다.
   #
   # 향후 사용 대상:
   # - AWS Load Balancer Controller
-  # - EBS CSI Driver
-  # - 기타 AWS 연동 Controller
+  # - ExternalDNS
+  # - 기타 IRSA 기반 Controller
+  #
+  # 참고:
+  # EBS CSI Driver는 아래 addonsConfig 설정을 통해
+  # EKS Pod Identity 방식으로 IAM 권한을 부여한다.
   withOIDC: true
 
+# ------------------------------------------------------------
+# 4. Add-on Pod Identity 자동 구성
+# ------------------------------------------------------------
+addonsConfig:
+  # IAM 권한이 필요한 지원 Add-on에 대해
+  # 권장 Pod Identity Association을 자동으로 생성한다.
+  #
+  # EBS CSI Driver는 이 설정을 통해
+  # 필요한 IAM Role 및 권한 연결을 자동 구성한다.
+  autoApplyPodIdentityAssociations: true
 
 # ------------------------------------------------------------
-# 4. EKS 관리형 Add-on
+# 5. EKS 관리형 Add-on
 # ------------------------------------------------------------
 addons:
 
@@ -125,28 +136,41 @@ addons:
   # Kubernetes Service 트래픽 전달 규칙을 관리한다.
   - name: kube-proxy
 
-  # MySQL StatefulSet의 PVC를 EBS 볼륨으로 생성하기 위한 Driver
+  # EKS Pod Identity Agent
+  #
+  # 각 Worker Node에서 실행되며,
+  # Pod가 IAM Role의 임시 자격 증명을 사용할 수 있도록 지원한다.
+  #
+  # IAM 권한이 필요한 Add-on과 워크로드가
+  # Pod Identity를 사용할 때 필요한 선행 구성 요소다.
+  - name: eks-pod-identity-agent
+
+  # Amazon EBS CSI Driver
+  #
+  # MySQL StatefulSet의 PVC 요청에 따라
+  # Amazon EBS 볼륨을 생성, 연결, 마운트, 확장, 삭제한다.
+  #
+  # IAM 권한은 addonsConfig의
+  # autoApplyPodIdentityAssociations 설정을 통해
+  # Pod Identity 방식으로 자동 구성한다.
   - name: aws-ebs-csi-driver
 
-    # EBS CSI Controller용 IAM 권한을 자동 구성한다.
-    wellKnownPolicies:
-      ebsCSIController: true
-
-
 # ------------------------------------------------------------
-# 5. EKS Managed Node Group
+# 6. EKS Managed Node Group
 # ------------------------------------------------------------
 managedNodeGroups:
   - name: petclinic-nodegroup
 
     # Worker Node EC2 인스턴스 유형
     #
-    # 학습 프로젝트 기준:
-    # - nginx Pod ×2
-    # - PetClinic Pod ×2, HPA 최대 6
-    # - MySQL Pod ×1
-    # - 시스템 및 Controller Pod
-    instanceType: t3.large
+    # 학습 프로젝트 기준 예상 워크로드:
+    # - nginx Pod 2개
+    # - PetClinic Pod 2개, HPA 최대 6개
+    # - MySQL Pod 1개
+    # - CoreDNS, VPC CNI, kube-proxy
+    # - EBS CSI Driver
+    # - 기타 시스템 및 Controller Pod
+    instanceType: t3.medium
 
     # EKS 최적화 Amazon Linux 2023 AMI 사용
     amiFamily: AmazonLinux2023
@@ -154,9 +178,10 @@ managedNodeGroups:
     # Worker Node 수
     #
     # HPA는 Pod 수만 조절하며 Worker Node 수를 변경하지 않는다.
-    # 이번 프로젝트에서는 Node 3대를 고정해서 사용한다.
+    # 기본 3대로 시작하고 필요 시 2대까지 축소할 수 있다.
+    # 최대 노드 수는 3대로 제한한다.
     desiredCapacity: 3
-    minSize: 3
+    minSize: 2
     maxSize: 3
 
     # Worker Node에 Public IP를 할당하지 않는다.
@@ -173,10 +198,16 @@ managedNodeGroups:
     volumeType: gp3
     volumeSize: 30
     volumeEncrypted: true
+    volumeIOPS: 3000
+    volumeThroughput: 125
+
+    # IMDSv1 비활성화
+    disableIMDSv1: true
 
     # Kubernetes Node Label
     #
-    # 추후 kubectl get nodes --show-labels로 확인할 수 있다.
+    # 추후 다음 명령으로 확인할 수 있다.
+    # kubectl get nodes --show-labels
     labels:
       role: worker
       workload: petclinic
@@ -189,13 +220,12 @@ managedNodeGroups:
 
     # Node Group 업데이트 시 동시에 제거 가능한 Node 수
     #
-    # 한 번에 한 대씩 교체해 전체 서비스 중단 위험을 줄인다.
+    # 한 번에 한 대씩 교체하여 전체 서비스 중단 위험을 줄인다.
     updateConfig:
       maxUnavailable: 1
 
-
 # ------------------------------------------------------------
-# 6. EKS Control Plane 로그
+# 7. EKS Control Plane 로그
 # ------------------------------------------------------------
 cloudWatch:
   clusterLogging:
@@ -205,6 +235,7 @@ cloudWatch:
     # 주의:
     # CloudWatch Logs 저장 및 수집 비용이 발생할 수 있다.
     enableTypes:
+
       # Kubernetes API 요청 로그
       - api
 

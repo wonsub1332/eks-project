@@ -1,0 +1,82 @@
+# ============================================================
+# PetClinic gp3 StorageClass
+#
+# 목적:
+# - MySQL StatefulSet의 PVC 요청에 따라
+#   Amazon EBS gp3 볼륨을 동적으로 생성
+#
+# 동작 흐름:
+# MySQL StatefulSet
+#   ↓
+# PVC 생성
+#   ↓
+# StorageClass gp3 선택
+#   ↓
+# EBS CSI Driver
+#   ↓
+# Amazon EBS gp3 Volume 생성
+#   ↓
+# PV 생성 및 PVC와 연결
+#
+# 확인 명령:
+# kubectl get storageclass
+# kubectl describe storageclass gp3
+# ============================================================
+
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+
+metadata:
+  # PVC에서 storageClassName: gp3로 참조할 이름
+  name: gp3
+
+  labels:
+    # PetClinic EKS 프로젝트 소속 리소스임을 표시
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+
+# AWS EBS CSI Driver를 사용해 EBS Volume을 생성한다.
+#
+# EBS CSI Driver 설치 후 다음 명령으로 확인 가능:
+# kubectl get csidriver
+#
+# 정상 항목:
+# ebs.csi.aws.com
+provisioner: ebs.csi.aws.com
+
+parameters:
+  # 생성할 EBS 볼륨 유형
+  #
+  # gp3는 범용 SSD이며
+  # 용량과 IOPS를 분리하여 관리할 수 있다.
+  type: gp3
+
+  # 생성되는 EBS Volume을 암호화한다.
+  #
+  # 별도 KMS Key를 지정하지 않으면
+  # AWS 관리형 EBS KMS Key를 사용한다.
+  encrypted: "true"
+
+  # MySQL이 사용할 파일시스템 형식
+  fsType: ext4
+
+# PVC가 삭제되면 연결된 PV와 EBS Volume도 삭제한다.
+#
+# 실습 환경에서는 비용 정리를 위해 Delete를 사용한다.
+# 운영 환경에서 데이터 보존이 중요하다면 Retain을 검토한다.
+reclaimPolicy: Delete
+
+# Pod가 어느 Worker Node에 배치되는지 확인한 뒤
+# 동일한 Availability Zone에 EBS Volume을 생성한다.
+#
+# EBS는 Availability Zone 단위 리소스이므로
+# Immediate보다 WaitForFirstConsumer가 안전하다.
+volumeBindingMode: WaitForFirstConsumer
+
+# PVC의 요청 용량을 나중에 늘릴 수 있도록 허용한다.
+#
+# 예:
+# 10Gi → 20Gi
+#
+# 일반적으로 축소는 지원하지 않는다.
+allowVolumeExpansion: true
+

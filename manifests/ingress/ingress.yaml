@@ -1,0 +1,91 @@
+# ============================================================
+# PetClinic ALB Ingress
+#
+# 목적:
+# - AWS Load Balancer Controller를 통해
+#   Internet-facing Application Load Balancer를 생성
+# - 외부 HTTP 요청을 nginx-service로 전달
+# - Nginx → PetClinic → MySQL 전체 3-Tier 경로 완성
+#
+# 요청 흐름:
+#
+# Internet
+#   ↓
+# AWS Application Load Balancer
+#   ↓
+# Ingress
+#   ↓
+# nginx-service:80
+#   ↓
+# Nginx Pod ×2
+#   ↓
+# was-service:8080
+#   ↓
+# PetClinic Pod ×2
+#   ↓
+# mysql-service:3306
+#   ↓
+# MySQL StatefulSet
+#
+# 확인 명령:
+# kubectl get ingress -n petclinic
+# kubectl describe ingress petclinic-ingress -n petclinic
+# kubectl get targetgroupbinding -n petclinic
+# ============================================================
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+
+metadata:
+  name: petclinic-ingress
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: petclinic-ingress
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: ingress
+
+  annotations:
+    # AWS Load Balancer Controller가 Internet-facing ALB를 생성
+    alb.ingress.kubernetes.io/scheme: internet-facing
+
+    # ALB Target Group에 Worker Node가 아니라
+    # Nginx Pod IP를 직접 등록
+    alb.ingress.kubernetes.io/target-type: ip
+
+    # ALB가 배치될 Public Subnet을 명시
+    alb.ingress.kubernetes.io/subnets: subnet-09214eec07bd1a719,subnet-001284d8db59c6b6a
+
+    # ALB는 현재 HTTP 80 포트만 사용
+    alb.ingress.kubernetes.io/listen-ports: '[{"HTTP":80}]'
+
+    # Target Group Health Check 설정
+    alb.ingress.kubernetes.io/healthcheck-protocol: HTTP
+    alb.ingress.kubernetes.io/healthcheck-port: traffic-port
+    alb.ingress.kubernetes.io/healthcheck-path: /
+    alb.ingress.kubernetes.io/success-codes: "200"
+
+    # AWS 콘솔에서 식별하기 쉬운 ALB 이름
+    alb.ingress.kubernetes.io/load-balancer-name: petclinic-alb
+
+    # 생성되는 AWS 리소스 태그
+    alb.ingress.kubernetes.io/tags: Project=petclinic-eks-3tier,Environment=lab
+
+spec:
+  # AWS Load Balancer Controller가 관리할 Ingress
+  ingressClassName: alb
+
+  rules:
+    # Host 조건 없이 ALB DNS로 들어오는 모든 요청 처리
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+
+            backend:
+              service:
+                # ALB 요청을 Nginx Service로 전달
+                name: nginx-service
+
+                port:
+                  number: 80

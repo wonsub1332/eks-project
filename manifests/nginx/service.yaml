@@ -1,0 +1,70 @@
+# ============================================================
+# Nginx Service
+#
+# 목적:
+# - Nginx Deployment의 Pod들을 하나의 내부 주소로 묶는다.
+# - 클러스터 내부에서 Nginx Reverse Proxy에 접근할 수 있도록 한다.
+# - 추후 AWS Load Balancer Controller 또는 별도 ALB/Ingress가
+#   이 Service를 대상으로 트래픽을 전달할 수 있도록 준비한다.
+#
+# 현재 요청 흐름:
+#
+# Client 또는 테스트 Pod
+#   ↓
+# nginx-service:80
+#   ↓
+# Nginx Pod ×2
+#   ↓
+# was-service:8080
+#   ↓
+# PetClinic Pod ×2
+#
+# 내부 DNS:
+# nginx-service.petclinic.svc.cluster.local
+#
+# 같은 Namespace에서는 짧은 이름으로 접근:
+# nginx-service
+#
+# 확인 명령:
+# kubectl get service nginx-service -n petclinic
+# kubectl describe service nginx-service -n petclinic
+# kubectl get endpointslice -n petclinic \
+#   -l kubernetes.io/service-name=nginx-service
+# ============================================================
+
+apiVersion: v1
+kind: Service
+
+metadata:
+  # Nginx에 접근할 때 사용할 Service 이름
+  name: nginx-service
+
+  # PetClinic 전용 Namespace
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: nginx
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: frontend
+
+spec:
+  # 현재 단계에서는 클러스터 내부에서만 접근 가능하도록 한다.
+  #
+  # 추후 외부 공개는 AWS Load Balancer Controller와
+  # Ingress 또는 별도 LoadBalancer Service로 처리할 수 있다.
+  type: ClusterIP
+
+  # 아래 Label을 가진 Nginx Pod에 트래픽 전달
+  selector:
+    app.kubernetes.io/name: nginx
+
+  ports:
+    - name: http
+
+      # Service가 제공하는 포트
+      port: 80
+
+      # Nginx 컨테이너가 실제로 수신하는 포트
+      targetPort: 80
+
+      protocol: TCP

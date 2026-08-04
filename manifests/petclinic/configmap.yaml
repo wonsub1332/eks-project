@@ -1,0 +1,41 @@
+# ============================================================
+# PetClinic ConfigMap
+#
+# 목적:
+# - Spring PetClinic 애플리케이션이 사용할
+#   비민감 런타임 설정을 관리
+#
+# Secret과의 차이:
+# - Secret: DB 사용자명과 비밀번호
+# - ConfigMap: 활성 프로파일과 DB 접속 주소
+#
+# 확인 명령:
+# kubectl get configmap petclinic-config -n petclinic
+# kubectl describe configmap petclinic-config -n petclinic
+# ============================================================
+
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  # PetClinic Deployment에서 참조할 ConfigMap 이름
+  name: petclinic-config
+
+  # PetClinic 전용 Namespace
+  namespace: petclinic
+
+data:
+  # Spring Boot가 MySQL 프로파일로 실행되도록 지정
+  SPRING_PROFILES_ACTIVE: mysql
+
+  # Kubernetes 내부 DNS를 사용하는 MySQL 접속 주소
+  #
+  # mysql-service:
+  # - MySQL Headless Service 이름
+  #
+  # 3306:
+  # - MySQL 기본 포트
+  #
+  # petclinic:
+  # - 사용할 데이터베이스 이름
+  MYSQL_URL: jdbc:mysql://mysql-service:3306/petclinic

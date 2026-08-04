@@ -1,0 +1,187 @@
+# ============================================================
+# MySQL StatefulSet
+#
+# 목적:
+# - MySQL 8.0 컨테이너를 StatefulSet으로 실행
+# - Secret과 ConfigMap에서 DB 설정을 주입
+# - PVC를 통해 Amazon EBS gp3 볼륨을 동적으로 생성
+# - MySQL 데이터를 /var/lib/mysql에 영구 저장
+#
+# 연결 구조:
+# StatefulSet
+#   ↓
+# mysql-0 Pod
+#   ↓
+# PVC: mysql-data-mysql-0
+#   ↓
+# StorageClass: gp3
+#   ↓
+# EBS CSI Driver
+#   ↓
+# Amazon EBS Volume
+#
+# 확인 명령:
+# kubectl get statefulset -n petclinic
+# kubectl get pods -n petclinic
+# kubectl get pvc -n petclinic
+# kubectl get pv
+# ============================================================
+
+apiVersion: apps/v1
+kind: StatefulSet
+
+metadata:
+  # StatefulSet 이름
+  name: mysql
+
+  # PetClinic 전용 Namespace
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: database
+
+spec:
+  # 앞서 생성한 Headless Service 이름
+  #
+  # 이 값과 service.yaml의 metadata.name이 같아야 한다.
+  serviceName: mysql-service
+
+  # 실습 환경에서는 MySQL Pod 1개만 사용
+  replicas: 1
+
+  # StatefulSet이 관리할 Pod 선택 조건
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+
+  # Pod 생성 템플릿
+  template:
+    metadata:
+      labels:
+        # Service selector 및 StatefulSet selector와 동일해야 한다.
+        app.kubernetes.io/name: mysql
+        app.kubernetes.io/part-of: petclinic-eks-3tier
+        app.kubernetes.io/component: database
+
+    spec:
+      containers:
+        - name: mysql
+
+          # Docker Official MySQL 이미지
+          image: mysql:8.0
+
+          # 같은 태그가 존재하면 노드의 기존 이미지를 재사용
+          imagePullPolicy: IfNotPresent
+
+          ports:
+            - name: mysql
+              containerPort: 3306
+              protocol: TCP
+
+          # MySQL 컨테이너가 사용할 환경변수
+          env:
+            # 생성할 데이터베이스 이름
+            - name: MYSQL_DATABASE
+              valueFrom:
+                configMapKeyRef:
+                  name: mysql-config
+                  key: MYSQL_DATABASE
+
+            # MySQL root 비밀번호
+            - name: MYSQL_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_ROOT_PASSWORD
+
+            # PetClinic 애플리케이션용 MySQL 사용자
+            - name: MYSQL_USER
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_USER
+
+            # MySQL이 위 사용자를 생성할 때 설정할 비밀번호
+            - name: MYSQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: mysql-secret
+                  key: MYSQL_PASSWORD
+
+          # MySQL 데이터 저장 경로
+          volumeMounts:
+            - name: mysql-data
+              mountPath: /var/lib/mysql
+
+          # MySQL 기동 여부 확인
+          startupProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"${MYSQL_ROOT_PASSWORD}"
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 30
+
+          # 컨테이너가 요청을 받을 준비가 됐는지 확인
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"${MYSQL_ROOT_PASSWORD}"
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+
+          # 실행 중인 MySQL 프로세스가 정상인지 확인
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - mysqladmin ping -h 127.0.0.1 -uroot -p"${MYSQL_ROOT_PASSWORD}"
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+
+          # 실습 환경용 리소스 요청 및 제한
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+
+  # StatefulSet Pod마다 PVC를 생성하는 템플릿
+  volumeClaimTemplates:
+    - metadata:
+        # 실제 PVC 이름 예시:
+        # mysql-data-mysql-0
+        name: mysql-data
+
+        labels:
+          app.kubernetes.io/name: mysql
+          app.kubernetes.io/part-of: petclinic-eks-3tier
+          app.kubernetes.io/component: database
+
+      spec:
+        # 하나의 Worker Node에서 읽기/쓰기로 연결
+        #
+        # EBS는 일반적으로 ReadWriteOnce를 사용한다.
+        accessModes:
+          - ReadWriteOnce
+
+        # 앞서 생성한 gp3 StorageClass 사용
+        storageClassName: gp3
+
+        resources:
+          requests:
+            # 실습용 MySQL 데이터 저장공간
+            storage: 10Gi

@@ -1,0 +1,57 @@
+# ============================================================
+# MySQL Headless Service
+#
+# 목적:
+# - MySQL StatefulSet Pod에 안정적인 네트워크 이름을 제공
+# - PetClinic 애플리케이션이 MySQL에 접근할 수 있도록
+#   Kubernetes 내부 DNS를 생성
+#
+# 생성되는 주요 DNS:
+# - mysql-service.petclinic.svc.cluster.local
+#
+# StatefulSet Pod DNS 예시:
+# - mysql-0.mysql-service.petclinic.svc.cluster.local
+#
+# 확인 명령:
+# kubectl get service mysql-service -n petclinic
+# kubectl describe service mysql-service -n petclinic
+# ============================================================
+
+apiVersion: v1
+kind: Service
+
+metadata:
+  # PetClinic에서 MYSQL_URL에 사용할 Service 이름
+  name: mysql-service
+
+  # PetClinic 전용 Namespace
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: mysql
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: database
+
+spec:
+  # Headless Service
+  #
+  # 일반 ClusterIP를 할당하지 않고
+  # StatefulSet Pod의 개별 DNS를 직접 제공한다.
+  clusterIP: None
+
+  # Service가 연결할 Pod 선택 조건
+  selector:
+    app.kubernetes.io/name: mysql
+
+  ports:
+    # Service 내부에서 사용할 포트 이름
+    - name: mysql
+
+      # Service가 제공하는 포트
+      port: 3306
+
+      # MySQL 컨테이너가 실제로 수신하는 포트
+      targetPort: 3306
+
+      # TCP 기반 MySQL 통신
+      protocol: TCP

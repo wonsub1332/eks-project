@@ -22,3 +22,6 @@
 
 # Local infrastructure verification screenshots
 screenshots/
+
+# Kubernetes secrets	
+manifests/**/secret.yaml
