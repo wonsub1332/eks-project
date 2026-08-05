@@ -1,0 +1,75 @@
+# ============================================================
+# PetClinic → MySQL NetworkPolicy
+#
+# 목적:
+# - Application Tier인 PetClinic Pod가
+#   Data Tier인 MySQL Pod의 TCP 3306으로 통신할 수 있도록 허용
+#
+# 통신 성립 조건:
+# - PetClinic Pod의 Egress 허용
+# - MySQL Pod의 Ingress 허용
+#
+# 허용 흐름:
+# PetClinic Pod
+#      ↓ TCP 3306
+# MySQL Pod
+#
+# 차단 예시:
+# - Nginx Pod → MySQL
+# - 라벨이 없는 임시 Pod → MySQL
+# ============================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: allow-petclinic-egress-to-mysql
+  namespace: petclinic
+
+spec:
+  # 정책 적용 대상: PetClinic Pod
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic
+
+  policyTypes:
+    - Egress
+
+  egress:
+    - to:
+        # MySQL Pod로만 송신 허용
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: mysql
+
+      ports:
+        - protocol: TCP
+          port: 3306
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: allow-mysql-ingress-from-petclinic
+  namespace: petclinic
+
+spec:
+  # 정책 적용 대상: MySQL Pod
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: mysql
+
+  policyTypes:
+    - Ingress
+
+  ingress:
+    - from:
+        # PetClinic Pod에서 들어오는 요청만 허용
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: petclinic
+
+      ports:
+        - protocol: TCP
+          port: 3306

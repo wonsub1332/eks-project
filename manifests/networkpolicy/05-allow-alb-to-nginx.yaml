@@ -1,0 +1,46 @@
+# ============================================================
+# ALB → Nginx NetworkPolicy
+#
+# 목적:
+# - VPC 내부의 Application Load Balancer가
+#   Web Tier인 Nginx Pod의 TCP 80으로 접근하도록 허용
+#
+# 허용 흐름:
+# Internet
+#   ↓
+# ALB
+#   ↓ TCP 80
+# Nginx Pod
+#
+# 참고:
+# - ALB는 Kubernetes Pod가 아니므로 podSelector를 사용할 수 없음
+# - ALB ENI가 위치한 VPC CIDR을 ipBlock으로 허용
+# - 현재 프로젝트 VPC CIDR: 10.0.0.0/16
+# ============================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: allow-alb-ingress-to-nginx
+  namespace: petclinic
+
+spec:
+  # 정책 적용 대상: Nginx Pod
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nginx
+
+  policyTypes:
+    - Ingress
+
+  ingress:
+    - from:
+        # ALB ENI를 포함한 프로젝트 VPC CIDR
+        - ipBlock:
+            cidr: 10.0.0.0/16
+
+      ports:
+        # Nginx Container Port
+        - protocol: TCP
+          port: 80

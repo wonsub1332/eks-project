@@ -1,0 +1,34 @@
+# ============================================================
+# PetClinic Default Deny NetworkPolicy
+#
+# 목적:
+# - petclinic Namespace의 모든 Pod에 대해
+#   기본 Ingress 및 Egress 통신을 차단
+#
+# 적용 효과:
+# - 별도의 허용 정책이 없는 모든 수신 통신 차단
+# - 별도의 허용 정책이 없는 모든 송신 통신 차단
+#
+# 주의:
+# - 이 정책만 단독 적용하면 DNS와 계층 간 통신이 모두 차단됨
+# - 02~05 허용 정책을 모두 작성한 뒤 한 번에 적용해야 함
+#
+# 최종 허용 흐름:
+# ALB → Nginx → PetClinic → MySQL
+# ============================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: default-deny
+  namespace: petclinic
+
+spec:
+  # petclinic Namespace의 모든 Pod에 적용
+  podSelector: {}
+
+  # 수신과 송신을 모두 정책 대상으로 지정
+  policyTypes:
+    - Ingress
+    - Egress
