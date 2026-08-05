@@ -1,0 +1,77 @@
+# ============================================================
+# Nginx → PetClinic NetworkPolicy
+#
+# 목적:
+# - Web Tier인 Nginx Pod가
+#   Application Tier인 PetClinic Pod로 TCP 8080 통신 가능
+#
+# 통신 성립 조건:
+# - Nginx Pod의 Egress 허용
+# - PetClinic Pod의 Ingress 허용
+#
+# 허용 흐름:
+# nginx Pod
+#   ↓ TCP 8080
+# petclinic Pod
+#
+# 차단 예시:
+# - 라벨 없는 Pod → PetClinic
+# - MySQL Pod → PetClinic
+# ============================================================
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: allow-nginx-egress-to-petclinic
+  namespace: petclinic
+
+spec:
+  # 정책 적용 대상: Nginx Pod
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: nginx
+
+  policyTypes:
+    - Egress
+
+  egress:
+    - to:
+        # PetClinic Pod로만 송신 허용
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: petclinic
+
+      ports:
+        # PetClinic Container Port
+        - protocol: TCP
+          port: 8080
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: allow-petclinic-ingress-from-nginx
+  namespace: petclinic
+
+spec:
+  # 정책 적용 대상: PetClinic Pod
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: petclinic
+
+  policyTypes:
+    - Ingress
+
+  ingress:
+    - from:
+        # Nginx Pod에서 들어오는 요청만 허용
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: nginx
+
+      ports:
+        # PetClinic Container Port
+        - protocol: TCP
+          port: 8080

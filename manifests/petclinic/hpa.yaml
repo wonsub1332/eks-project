@@ -1,0 +1,86 @@
+# ============================================================
+# PetClinic HorizontalPodAutoscaler
+#
+# 목적:
+# - PetClinic Deployment의 CPU 사용률을 감시
+# - 부하 증가 시 Pod를 최대 6개까지 자동 확장
+# - 부하 감소 시 최소 2개까지 점진적으로 축소
+#
+# 전제조건:
+# - Metrics Server 정상 동작
+# - PetClinic Container에 resources.requests.cpu 설정 필요
+#
+# 확인 명령:
+# kubectl get hpa -n petclinic
+# kubectl describe hpa petclinic -n petclinic
+# kubectl top pods -n petclinic
+# ============================================================
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+
+metadata:
+  name: petclinic
+  namespace: petclinic
+
+  labels:
+    app.kubernetes.io/name: petclinic
+    app.kubernetes.io/part-of: petclinic-eks-3tier
+    app.kubernetes.io/component: application
+
+spec:
+  # 자동 확장 대상
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: petclinic
+
+  # 최소 Pod 수
+  minReplicas: 2
+
+  # 최대 Pod 수
+  maxReplicas: 6
+
+  metrics:
+    # 실습에서는 CPU 기준으로만 HPA를 검증한다.
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 60
+
+    # 실제 운영 환경에서는 메모리 기준도 함께 사용할 수 있다.
+    #
+    # - type: Resource
+    #   resource:
+    #     name: memory
+    #     target:
+    #       type: Utilization
+    #       averageUtilization: 75
+
+  behavior:
+    # Scale-out 정책
+    scaleUp:
+      # 일시적인 Spike에 바로 반응하지 않도록 30초 대기
+      stabilizationWindowSeconds: 30
+
+      policies:
+        # 30초마다 현재 Pod 수의 최대 100%까지 증가 허용
+        - type: Percent
+          value: 100
+          periodSeconds: 30
+
+    # Scale-in 정책
+    scaleDown:
+      # 실습용: 부하 종료 후 약 60초 뒤 축소 관찰
+      stabilizationWindowSeconds: 60
+
+      # 운영 권장값 예시:
+      # stabilizationWindowSeconds: 300
+
+      policies:
+        # 60초마다 1개씩 축소
+        - type: Pods
+          value: 1
+          periodSeconds: 60
