@@ -1,0 +1,158 @@
+# ==============================================================================
+# PetClinic EKS 3-Tier Project
+# Day 5 - kube-prometheus-stack Helm Values
+#
+# Chart Version : 88.1.5
+# App Version   : v0.93.0
+#
+# Purpose
+#   - Kubernetes Cluster Monitoring
+#   - HPA Monitoring
+#   - Pod Self-Healing Verification
+#   - Alertmanager Verification
+#
+# Lab Environment
+#   - Amazon EKS
+#   - Temporary Monitoring Stack
+#   - No Persistent Storage
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Grafana
+# ------------------------------------------------------------------------------
+grafana:
+  enabled: true
+
+  # Install Kubernetes default dashboards
+  defaultDashboardsEnabled: true
+
+  # Dashboard timezone
+  defaultDashboardsTimezone: Asia/Seoul
+
+  service:
+    type: ClusterIP
+
+  # No persistent storage
+  persistence:
+    enabled: false
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+
+
+# ------------------------------------------------------------------------------
+# Prometheus
+# ------------------------------------------------------------------------------
+prometheus:
+  enabled: true
+
+  prometheusSpec:
+    replicas: 1
+
+    # Keep metrics for today's lab only
+    retention: 12h
+    retentionSize: 2GB
+
+    scrapeInterval: 30s
+    evaluationInterval: 30s
+
+    # No PVC
+    # Data will be removed when the Pod is deleted.
+
+    resources:
+      requests:
+        cpu: 200m
+        memory: 512Mi
+      limits:
+        cpu: 1000m
+        memory: 1500Mi
+
+
+# ------------------------------------------------------------------------------
+# Alertmanager
+# ------------------------------------------------------------------------------
+alertmanager:
+  enabled: true
+
+  alertmanagerSpec:
+    replicas: 1
+
+    # No persistent storage
+    resources:
+      requests:
+        cpu: 20m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 256Mi
+
+
+# ------------------------------------------------------------------------------
+# Prometheus Operator
+# ------------------------------------------------------------------------------
+prometheusOperator:
+  enabled: true
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 384Mi
+
+
+# ------------------------------------------------------------------------------
+# kube-state-metrics
+# ------------------------------------------------------------------------------
+kube-state-metrics:
+  enabled: true
+
+  resources:
+    requests:
+      cpu: 30m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+
+
+# ------------------------------------------------------------------------------
+# Node Exporter
+# ------------------------------------------------------------------------------
+prometheus-node-exporter:
+  enabled: true
+
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+
+# ------------------------------------------------------------------------------
+# Amazon EKS Managed Control Plane
+# ------------------------------------------------------------------------------
+# These components are managed by AWS and cannot be scraped directly.
+kubeEtcd:
+  enabled: false
+
+kubeScheduler:
+  enabled: false
+
+kubeControllerManager:
+  enabled: false
+
+
+# ------------------------------------------------------------------------------
+# kube-proxy
+# ------------------------------------------------------------------------------
+kubeProxy:
+  enabled: true

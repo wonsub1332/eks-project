@@ -25,3 +25,6 @@ screenshots/
 
 # Kubernetes secrets	
 manifests/**/secret.yaml
+
+# Local submission artifacts
+<최종프로젝트>_v*.pdf
